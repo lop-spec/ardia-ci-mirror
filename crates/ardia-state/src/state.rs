@@ -192,10 +192,25 @@ fn merge_main_windows(data: &mut SessionData) {
         let Some(other) = data.windows.shift_remove(other_id) else {
             continue;
         };
+        let kept: Vec<TabId> = other
+            .tab_ids
+            .iter()
+            .filter(|tab_id| {
+                data.tabs.get(*tab_id).is_some_and(|tab| {
+                    !(tab.url.is_empty()
+                        && tab.title.is_empty()
+                        && tab.pin.is_none()
+                        && !tab.page.has_page())
+                })
+            })
+            .cloned()
+            .collect();
         if let Some(primary_window) = data.windows.get_mut(&primary) {
-            primary_window.tab_ids.extend(other.tab_ids.iter().cloned());
+            primary_window.tab_ids.extend(kept.iter().cloned());
             for (profile, tab) in other.active_tab_ids {
-                primary_window.active_tab_ids.entry(profile).or_insert(tab);
+                if kept.contains(&tab) {
+                    primary_window.active_tab_ids.entry(profile).or_insert(tab);
+                }
             }
             if primary_window.frame.is_none() {
                 primary_window.frame = other.frame;
@@ -205,7 +220,7 @@ fn merge_main_windows(data: &mut SessionData) {
             }
             primary_window.maximized |= other.maximized;
         }
-        for tab_id in &other.tab_ids {
+        for tab_id in &kept {
             if let Some(tab) = data.tabs.get_mut(tab_id) {
                 tab.window_id = primary.clone();
             }
