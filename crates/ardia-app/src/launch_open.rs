@@ -536,12 +536,7 @@ impl AppCoordinator {
             return;
         }
         ardia_telemetry::counts::count(WINDOWS_OPENED);
-        if cfg!(target_os = "windows")
-            && let Some(window) = self.store().snapshot().main_window_for(None).cloned()
-        {
-            if activation != ardia_engine::LinkActivation::Background {
-                self.focus_existing_link_window(window, activation);
-            }
+        if cfg!(target_os = "windows") && self.store().snapshot().main_window_for(None).is_some() {
             return;
         }
         if activation == ardia_engine::LinkActivation::Background {
