@@ -249,6 +249,59 @@ impl AppCoordinator {
         } else {
             kind
         };
+        if cfg!(target_os = "windows")
+            && matches!(kind, WindowKind::Main | WindowKind::Incognito)
+            && let Some((window, _)) = self.single_window_target(kind)
+        {
+            let moving: Vec<TabId> = tabs
+                .iter()
+                .filter(|tab| {
+                    self.store
+                        .snapshot()
+                        .tab(tab.as_str())
+                        .is_some_and(|listed| listed.window_id != window)
+                })
+                .cloned()
+                .collect();
+            if !moving.is_empty() {
+                self.act_for_extension(Action::MoveTabs {
+                    tabs: moving,
+                    window: window.clone(),
+                    before: None,
+                })?;
+            }
+            for (index, url) in wanted.urls.iter().enumerate() {
+                let background = !(tabs.is_empty() && index == 0 && wanted.focused);
+                self.act_for_extension(Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some(url.clone()),
+                        background,
+                        ..NewTab::default()
+                    },
+                })?;
+            }
+            if wanted.focused
+                && let Some(first) = tabs.first()
+            {
+                self.act_for_extension(Action::ActivateTab { tab: first.clone() })?;
+            }
+            if wanted.state != ExtensionWindowState::Normal {
+                self.want_window_look(&window, wanted.state);
+            }
+            if wanted.focused {
+                self.act_for_extension(Action::FocusWindow {
+                    window: window.clone(),
+                })?;
+                self.effect(ShellEffect::FocusWindow {
+                    window: window.clone(),
+                });
+            }
+            let awaits = (wanted.state != ExtensionWindowState::Normal).then_some(wanted.state);
+            let awaits = awaits.filter(|look| *look != ExtensionWindowState::Minimized);
+            self.note_extension_request_done(&window, request, awaits, wanted.focused);
+            return Ok(());
+        }
         let first_url = if tabs.is_empty() {
             wanted.urls.first().cloned()
         } else {

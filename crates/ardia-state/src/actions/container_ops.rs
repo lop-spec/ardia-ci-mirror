@@ -180,9 +180,15 @@ impl Tx<'_> {
                 .window(id.as_str())
                 .is_some_and(|w| w.kind == WindowKind::Main)
         });
+        let single = cfg!(target_os = "windows");
         let existing = asked
             .or_else(|| self.s.main_window_for(Some(profile)).cloned())
-            .filter(|_| !new_window);
+            .filter(|_| single || !new_window)
+            .or_else(|| {
+                single
+                    .then(|| self.s.main_window_for(None).cloned())
+                    .flatten()
+            });
         let window = match existing {
             Some(window) => window,
             None => {

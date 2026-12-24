@@ -609,7 +609,69 @@ impl AppCoordinator {
             .first()
             .and_then(|id| state.window(id.as_str()))
             .map(|w| w.kind);
+        if cfg!(target_os = "windows")
+            && front != Some(WindowKind::LittleArdia)
+            && (state.settings.popups_open_as_tabs || state.main_window_for(None).is_some())
+        {
+            return true;
+        }
         popups_open_as_tabs_in(state.settings.popups_open_as_tabs, front)
+    }
+
+    pub(crate) fn single_window_target(
+        &self,
+        kind: WindowKind,
+    ) -> Option<(WindowId, ardia_state::ProfileId)> {
+        if !matches!(kind, WindowKind::Main | WindowKind::Incognito) {
+            return None;
+        }
+        let state = self.store().snapshot();
+        state
+            .focus_order
+            .iter()
+            .chain(state.window_order.iter())
+            .filter_map(|id| state.windows.get(id))
+            .find(|window| window.kind == kind)
+            .map(|window| (window.id.clone(), window.profile_id.clone()))
+    }
+
+    pub(crate) fn open_in_single_window(
+        &self,
+        action: &ardia_state::actions::Action,
+    ) -> Option<Result<ardia_state::actions::Outcome, ardia_state::actions::ActionError>> {
+        if !cfg!(target_os = "windows") {
+            return None;
+        }
+        use ardia_state::actions::{Action, NewTab};
+        let (kind, url, background) = match action {
+            Action::OpenWindow { kind, url, .. } => (*kind, url.clone(), false),
+            Action::OpenBackgroundWindow { kind, url, .. } => (*kind, Some(url.clone()), true),
+            _ => return None,
+        };
+        let (window, _) = self.single_window_target(kind)?;
+        let already_focused = self.store().snapshot().focus_order.first() == Some(&window);
+        let outcome = self.store.dispatch(Action::NewTab {
+            window: window.clone(),
+            tab: NewTab {
+                url,
+                background,
+                ..NewTab::default()
+            },
+        });
+        if !background && !already_focused {
+            let _ = self.store.dispatch(Action::FocusWindow {
+                window: window.clone(),
+            });
+            if !self.config.background {
+                self.effect(crate::coordinator::ShellEffect::FocusWindow {
+                    window: window.clone(),
+                });
+            }
+        }
+        Some(outcome.map(|mut outcome| {
+            outcome.window = Some(window);
+            outcome
+        }))
     }
 
     pub fn focused_page_full_screen(&self) -> bool {

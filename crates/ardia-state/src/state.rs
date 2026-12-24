@@ -171,6 +171,60 @@ fn sanitized_splits(splits: IndexMap<SplitId, SplitView>, tabs: &TabMap) -> (Spl
     (out, discarded)
 }
 
+fn merge_main_windows(data: &mut SessionData) {
+    let Some(primary) = data
+        .window_order
+        .iter()
+        .find(|id| data.windows.contains_key(*id))
+        .cloned()
+        .or_else(|| data.windows.keys().next().cloned())
+    else {
+        data.focused_window_id = None;
+        return;
+    };
+    let others: Vec<WindowId> = data
+        .windows
+        .keys()
+        .filter(|id| **id != primary)
+        .cloned()
+        .collect();
+    for other_id in &others {
+        let Some(other) = data.windows.shift_remove(other_id) else {
+            continue;
+        };
+        if let Some(primary_window) = data.windows.get_mut(&primary) {
+            primary_window.tab_ids.extend(other.tab_ids.iter().cloned());
+            for (profile, tab) in other.active_tab_ids {
+                primary_window.active_tab_ids.entry(profile).or_insert(tab);
+            }
+            if primary_window.frame.is_none() {
+                primary_window.frame = other.frame;
+            }
+            if primary_window.restored_frame.is_none() {
+                primary_window.restored_frame = other.restored_frame;
+            }
+            primary_window.maximized |= other.maximized;
+        }
+        for tab_id in &other.tab_ids {
+            if let Some(tab) = data.tabs.get_mut(tab_id) {
+                tab.window_id = primary.clone();
+            }
+        }
+    }
+    for group in data.groups.values_mut() {
+        if others.contains(&group.window_id) {
+            group.window_id = primary.clone();
+        }
+    }
+    for split in data.splits.values_mut() {
+        if others.contains(&split.window_id) {
+            split.window_id = primary.clone();
+        }
+    }
+    data.window_order = vec![primary.clone()];
+    data.focused_window_id = Some(primary);
+}
+
 fn preferred_main<T>(candidates: impl Iterator<Item = (T, bool)>) -> Option<T> {
     let mut first = None;
     for (id, matches) in candidates {
@@ -297,6 +351,9 @@ impl BrowserState {
 
     pub fn hydrate(mut data: SessionData, now: Millis) -> (BrowserState, usize) {
         let mut discarded = relisted::relist(&mut data, now);
+        if cfg!(target_os = "windows") {
+            merge_main_windows(&mut data);
+        }
         let mut profiles: ProfileMap = data
             .profiles
             .into_iter()

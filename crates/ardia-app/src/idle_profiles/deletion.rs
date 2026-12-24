@@ -172,6 +172,9 @@ impl AppCoordinator {
     }
 
     pub(crate) fn commit_action(&self, action: Action) -> Result<Outcome, ActionError> {
+        if let Some(result) = self.open_in_single_window(&action) {
+            return result;
+        }
         let store = self.store();
         if let Action::DeleteProfile { profile } = &action
             && let Some(note) = self.note_for_deleting(&store.snapshot(), profile)

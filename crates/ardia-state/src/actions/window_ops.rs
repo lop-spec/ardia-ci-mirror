@@ -1046,6 +1046,9 @@ impl Tx<'_> {
         tabs: &[TabId],
         frame: Option<Frame>,
     ) -> Result<(WindowId, Vec<TabId>), ActionError> {
+        if cfg!(target_os = "windows") && !tabs.is_empty() {
+            return Err(ActionError::Invalid("Ardia keeps every tab in one window"));
+        }
         let first = self.require_listed_tab(
             tabs.first()
                 .ok_or(ActionError::Invalid("no tabs to tear off"))?,

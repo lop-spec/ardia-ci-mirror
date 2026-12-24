@@ -588,20 +588,33 @@ impl Tx<'_> {
                 fallback.clone()
             }
         };
-        let profile_id = entry
-            .window
-            .profile_id
-            .as_ref()
-            .map_or_else(|| fallback.clone(), profile_ok);
-        let id = self.ids.window();
-        let mut w = BrowserWindow::new(id.clone(), WindowKind::Main, profile_id.clone(), self.now);
-        w.frame = entry.window.frame;
-        w.restored_frame = entry.window.restored_frame;
-        w.maximized = entry.window.maximized;
-        w.tab_layout = entry.window.tab_layout;
-        w.auto_hide_tabs = entry.window.auto_hide_tabs;
-        w.profiles_left_at = entry.window.profiles_left_at.clone();
-        w.emptied_profiles = entry.window.emptied_profiles.clone();
+        let existing = cfg!(target_os = "windows")
+            .then(|| self.s.main_window_for(None).cloned())
+            .flatten();
+        let profile_id = match &existing {
+            Some(id) => self.s.windows[id].profile_id.clone(),
+            None => entry
+                .window
+                .profile_id
+                .as_ref()
+                .map_or_else(|| fallback.clone(), profile_ok),
+        };
+        let id = existing.clone().unwrap_or_else(|| self.ids.window());
+        let mut w = match existing.as_ref().and_then(|id| self.s.windows.get(id)) {
+            Some(listed) => (**listed).clone(),
+            None => {
+                let mut w =
+                    BrowserWindow::new(id.clone(), WindowKind::Main, profile_id.clone(), self.now);
+                w.frame = entry.window.frame;
+                w.restored_frame = entry.window.restored_frame;
+                w.maximized = entry.window.maximized;
+                w.tab_layout = entry.window.tab_layout;
+                w.auto_hide_tabs = entry.window.auto_hide_tabs;
+                w.profiles_left_at = entry.window.profiles_left_at.clone();
+                w.emptied_profiles = entry.window.emptied_profiles.clone();
+                w
+            }
+        };
         let mut made = Vec::with_capacity(entry.tabs.len());
         let tabs = Arc::make_mut(&mut self.s.tabs);
         for closed in &entry.tabs {
@@ -635,11 +648,19 @@ impl Tx<'_> {
         for t in &made {
             self.note_tab(t, Topics::TABS, false);
         }
-        w.tab_ids = order_sections(&made, &self.s.tabs, &self.s.groups);
+        let listed = w.tab_ids.clone();
+        let mut all = listed;
+        all.extend(made.iter().cloned());
+        w.tab_ids = order_sections(&all, &self.s.tabs, &self.s.groups);
         Arc::make_mut(&mut self.s.windows).insert(id.clone(), Arc::new(w));
-        Arc::make_mut(&mut self.s.window_order).push(id.clone());
-        Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
-        self.note_window(&id, Topics::WINDOWS | Topics::FOCUS);
+        if existing.is_none() {
+            Arc::make_mut(&mut self.s.window_order).push(id.clone());
+            Arc::make_mut(&mut self.s.focus_order).insert(0, id.clone());
+            self.note_window(&id, Topics::WINDOWS | Topics::FOCUS);
+        } else {
+            self.note_window(&id, Topics::WINDOWS);
+            self.focus_window(&id)?;
+        }
         let mut groups = (*self.s.groups).clone();
         let mut restore_token = TabGroup::chromium_id_restorer(&groups, &entry.extra);
         let mut renamed: Vec<(GroupId, GroupId)> = Vec::new();
