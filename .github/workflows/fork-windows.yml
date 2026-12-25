@@ -1,0 +1,160 @@
+name: Fork Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to run
+        type: choice
+        options: [checks, tests, release-build, ci-package-build]
+        default: tests
+  push:
+    branches: ["fork/windows-stability"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-windows-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+  ARDIA_RELEASE_VERSION: "0.2.53-nightly.8"
+
+jobs:
+  checks:
+    if: ${{ github.event_name == 'push' || inputs.mode == 'checks' || inputs.mode == 'tests' }}
+    runs-on: windows-latest
+    timeout-minutes: 240
+    steps:
+      - name: Exclude build folders from Windows Defender
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("cargo.exe","rustc.exe","rustup.exe","link.exe","cl.exe","lld-link.exe","build-script-build.exe")
+          try { Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop } catch { Write-Host "Defender exclusions unavailable" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - name: Line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          bash scripts/ci/rustup.sh toolchain install 1.100.0 --profile minimal --component rustfmt --component clippy
+          rustup override set 1.100.0
+          rustc --version
+          cargo --version
+      - name: Cargo check Windows host
+        if: ${{ github.event_name == 'push' || inputs.mode == 'checks' || inputs.mode == 'tests' }}
+        shell: bash
+        run: cargo check --locked -p ardia-app-host --target x86_64-pc-windows-msvc --config 'build.rustc-wrapper=""'
+      - name: Parity check
+        if: ${{ github.event_name == 'push' || inputs.mode == 'checks' || inputs.mode == 'tests' }}
+        shell: bash
+        run: node scripts/parity-check.mjs
+      - name: State availability tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: cargo test --locked -p ardia-state --lib --config 'build.rustc-wrapper=""' -- availability
+      - name: UI settings and NTP tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- row_ordering
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- ntp::extras
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- settings_containers
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- container_menus
+      - name: UI page and toolbar tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- tests::pages::
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- tests::sidebar_holds::
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- tests::split_pane_handle::
+      - name: App reader, release notes and NTP tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- reader::tests::
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- release_notes
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- ntp_extras
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- plugins
+      - name: App control and sync tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- program_control
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- control_protocol
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- sync_engine
+      - name: UI sync and frame tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- settings_sync_platform_copy
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- sync_sheets
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- settings_extras
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- launch_frames
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- copying_and_pasting_in_an_active_window
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- copying_from_an_inactive_window
+          cargo test --locked -p ardia-ui --lib --config 'build.rustc-wrapper=""' -- an_active_but_hidden_window
+      - name: GPUI native view and first-frame tests
+        if: ${{ github.event_name == 'push' || inputs.mode == 'tests' || inputs.mode == 'checks' }}
+        shell: bash
+        run: |
+          cargo test --locked -p gpui --lib --config 'build.rustc-wrapper=""' -- a_native_view_keeps_the_role
+          cargo test --locked -p gpui --lib --config 'build.rustc-wrapper=""' -- first_frame_presented
+          cargo test --locked -p ardia-engine --lib --config 'build.rustc-wrapper=""' -- test_gate_snapshot
+          cargo test --locked -p gpui --lib --config 'build.rustc-wrapper=""' -- clipboard
+          cargo test --locked -p ardia-app --lib --config 'build.rustc-wrapper=""' -- text_services
+
+  build:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'release-build' || inputs.mode == 'ci-package-build') }}
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - name: Exclude build folders from Windows Defender
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) } | Select-Object -Unique
+          $processes = @("cargo.exe","rustc.exe","rustup.exe","link.exe","cl.exe","build-script-build.exe")
+          try { Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop } catch { Write-Host "Defender exclusions unavailable" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - name: Line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          bash scripts/ci/rustup.sh toolchain install 1.100.0 --profile minimal
+          rustup override set 1.100.0
+          rustc --version
+      - name: Build host DLL
+        shell: bash
+        env:
+          PROFILE: ${{ inputs.mode == 'release-build' && 'release' || 'ci-package' }}
+        run: cargo build --locked --profile "$PROFILE" -p ardia-app-host --target x86_64-pc-windows-msvc --config 'build.rustc-wrapper=""'
+      - name: Hash and upload
+        shell: bash
+        run: |
+          PROFILE="${{ inputs.mode == 'release-build' && 'release' || 'ci-package' }}"
+          DLL="target/x86_64-pc-windows-msvc/$PROFILE/ardia_app_host.dll"
+          ls -l "$DLL"
+          sha256sum "$DLL"
+          echo "$PROFILE" > dll-profile.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ardia-app-host-${{ inputs.mode }}
+          path: |
+            target/x86_64-pc-windows-msvc/${{ inputs.mode == 'release-build' && 'release' || 'ci-package' }}/ardia_app_host.dll
+            dll-profile.txt
+          retention-days: 14
