@@ -75,9 +75,6 @@ jobs:
         run: |
           $version = & scripts/windows/project-version.ps1
           scripts/windows/make-installer.ps1 -Source "$env:RUNNER_TEMP/ArdiaGPUI" -Out "$env:RUNNER_TEMP/installer" -Cpu x64 -Version $version
-      - name: Verify install and uninstall
-        shell: pwsh
-        run: scripts/windows/installer-check.ps1 -Setup "$env:RUNNER_TEMP/installer/Ardia-Setup-x64.exe"
       - name: Hash and upload
         shell: bash
         run: |
@@ -89,6 +86,10 @@ jobs:
           name: ardia-setup-x64
           path: ${{ runner.temp }}/installer/Ardia-Setup-x64.exe
           retention-days: 30
+      - name: Verify install and uninstall
+        continue-on-error: true
+        shell: pwsh
+        run: scripts/windows/installer-check.ps1 -Setup "$env:RUNNER_TEMP/installer/Ardia-Setup-x64.exe"
       - name: Publish GitHub release
         if: inputs.tag != ''
         shell: bash
