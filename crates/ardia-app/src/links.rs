@@ -228,7 +228,9 @@ pub fn plan_link(
     }
     if !by_rule
         && decision.open == OpenAs::LittleArdia
-        && (batch.len != 1 || !ardia_state::engines::is_web_page_url(url))
+        && (cfg!(target_os = "windows")
+            || batch.len != 1
+            || !ardia_state::engines::is_web_page_url(url))
     {
         decision.open = OpenAs::Tab;
     }

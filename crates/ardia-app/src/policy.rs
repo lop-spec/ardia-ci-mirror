@@ -77,12 +77,28 @@ impl HostPolicy for AppPolicy {
                 .coordinator
                 .upgrade()
                 .filter(|coordinator| coordinator.popups_open_as_tabs())
-                .and_then(|coordinator| coordinator.window_for_new_tabs(profile))
+                .and_then(|coordinator| {
+                    coordinator.window_for_new_tabs(profile).or_else(|| {
+                        cfg!(target_os = "windows")
+                            .then(|| coordinator.window_for_new_tabs(None))
+                            .flatten()
+                    })
+                })
                 .map_or(NewBrowserWindow::Create, NewBrowserWindow::Use),
             NewBrowserKind::Normal => self
                 .coordinator
                 .upgrade()
-                .and_then(|coordinator| coordinator.window_for_new_browser(profile))
+                .and_then(|coordinator| {
+                    coordinator.window_for_new_browser(profile).or_else(|| {
+                        cfg!(target_os = "windows")
+                            .then(|| {
+                                coordinator
+                                    .window_for_new_tabs(profile)
+                                    .or_else(|| coordinator.window_for_new_tabs(None))
+                            })
+                            .flatten()
+                    })
+                })
                 .map_or(NewBrowserWindow::Create, NewBrowserWindow::Use),
             NewBrowserKind::App | NewBrowserKind::Devtools | NewBrowserKind::Other => {
                 NewBrowserWindow::Refuse
@@ -603,18 +619,15 @@ impl AppCoordinator {
         });
     }
     pub fn popups_open_as_tabs(&self) -> bool {
+        if cfg!(target_os = "windows") {
+            return true;
+        }
         let state = self.store().snapshot();
         let front = state
             .focus_order
             .first()
             .and_then(|id| state.window(id.as_str()))
             .map(|w| w.kind);
-        if cfg!(target_os = "windows")
-            && front != Some(WindowKind::LittleArdia)
-            && (state.settings.popups_open_as_tabs || state.main_window_for(None).is_some())
-        {
-            return true;
-        }
         popups_open_as_tabs_in(state.settings.popups_open_as_tabs, front)
     }
 
@@ -643,12 +656,35 @@ impl AppCoordinator {
             return None;
         }
         use ardia_state::actions::{Action, NewTab};
-        let (kind, url, background) = match action {
-            Action::OpenWindow { kind, url, .. } => (*kind, url.clone(), false),
-            Action::OpenBackgroundWindow { kind, url, .. } => (*kind, Some(url.clone()), true),
+        let (kind, profile, url, frame, background) = match action {
+            Action::OpenWindow {
+                kind,
+                profile,
+                url,
+                frame,
+            } => (*kind, profile.clone(), url.clone(), *frame, false),
+            Action::OpenBackgroundWindow { kind, profile, url } => {
+                (*kind, Some(profile.clone()), Some(url.clone()), None, true)
+            }
             _ => return None,
         };
-        let (window, _) = self.single_window_target(kind)?;
+        let little = kind == WindowKind::LittleArdia;
+        let target_kind = if little { WindowKind::Main } else { kind };
+        let Some((window, _)) = self.single_window_target(target_kind) else {
+            if !little {
+                return None;
+            }
+            let outcome = self.store.dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile,
+                url,
+                frame: None,
+            });
+            if outcome.is_ok() && !background {
+                self.focus_main_window(outcome.as_ref().ok().and_then(|o| o.window.clone()));
+            }
+            return Some(outcome);
+        };
         let already_focused = self.store().snapshot().focus_order.first() == Some(&window);
         let outcome = self.store.dispatch(Action::NewTab {
             window: window.clone(),
@@ -658,20 +694,27 @@ impl AppCoordinator {
                 ..NewTab::default()
             },
         });
-        if !background && !already_focused {
-            let _ = self.store.dispatch(Action::FocusWindow {
-                window: window.clone(),
-            });
-            if !self.config.background {
-                self.effect(crate::coordinator::ShellEffect::FocusWindow {
-                    window: window.clone(),
-                });
-            }
+        if outcome.is_ok() && !background && !already_focused {
+            self.focus_main_window(Some(window.clone()));
         }
         Some(outcome.map(|mut outcome| {
             outcome.window = Some(window);
             outcome
         }))
+    }
+
+    fn focus_main_window(&self, window: Option<WindowId>) {
+        let Some(window) = window else {
+            return;
+        };
+        let _ = self
+            .store
+            .dispatch(ardia_state::actions::Action::FocusWindow {
+                window: window.clone(),
+            });
+        if !self.config.background {
+            self.effect(crate::coordinator::ShellEffect::FocusWindow { window });
+        }
     }
 
     pub fn focused_page_full_screen(&self) -> bool {

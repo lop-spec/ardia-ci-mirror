@@ -1554,7 +1554,9 @@ pub fn plan_routed(
         OpenAs::Tab
     });
     let open = if open == OpenAs::LittleArdia
-        && (batch.len != 1 || !ardia_state::engines::is_web_page_url(url))
+        && (cfg!(target_os = "windows")
+            || batch.len != 1
+            || !ardia_state::engines::is_web_page_url(url))
     {
         OpenAs::Tab
     } else {

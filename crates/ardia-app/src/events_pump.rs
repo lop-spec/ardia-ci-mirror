@@ -1881,7 +1881,7 @@ impl AppCoordinator {
         let known = profile.and_then(|profile| self.profile_owner(profile));
         let kind = match (&known, kind) {
             (Some(known), _) if known.owner.is_private() => WindowKind::Incognito,
-            (_, NewBrowserKind::Popup) => WindowKind::LittleArdia,
+            (_, NewBrowserKind::Popup) if !cfg!(target_os = "windows") => WindowKind::LittleArdia,
             _ => WindowKind::Main,
         };
         let Some((state_window, _)) = self.open_window_for(kind, known.as_ref(), profile) else {

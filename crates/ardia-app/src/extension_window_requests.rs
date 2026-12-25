@@ -249,9 +249,17 @@ impl AppCoordinator {
         } else {
             kind
         };
+        let single_kind = if kind == WindowKind::LittleArdia {
+            WindowKind::Main
+        } else {
+            kind
+        };
         if cfg!(target_os = "windows")
-            && matches!(kind, WindowKind::Main | WindowKind::Incognito)
-            && let Some((window, _)) = self.single_window_target(kind)
+            && matches!(
+                kind,
+                WindowKind::Main | WindowKind::Incognito | WindowKind::LittleArdia
+            )
+            && let Some((window, _)) = self.single_window_target(single_kind)
         {
             let moving: Vec<TabId> = tabs
                 .iter()

@@ -109,7 +109,9 @@ mod tests {
         );
         let started = std::time::Instant::now();
         assert_eq!(host.on_main(Duration::from_secs(3), |_| 7), Some(7));
-        let windows = app.store.snapshot().windows.len();
+        let before = app.store.snapshot();
+        let windows = before.windows.len();
+        let tabs = before.tabs.len();
         let opened = host.dispatch_started_by_sync(Action::OpenWindow {
             kind: ardia_state::windows::WindowKind::Main,
             profile: Some(ProfileId::new("default")),
@@ -117,7 +119,12 @@ mod tests {
             frame: None,
         });
         assert!(opened.is_ok(), "{opened:?}");
-        assert_eq!(app.store.snapshot().windows.len(), windows + 1);
+        if cfg!(target_os = "windows") {
+            assert_eq!(app.store.snapshot().windows.len(), windows);
+            assert_eq!(app.store.snapshot().tabs.len(), tabs + 1);
+        } else {
+            assert_eq!(app.store.snapshot().windows.len(), windows + 1);
+        }
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 

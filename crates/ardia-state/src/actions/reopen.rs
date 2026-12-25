@@ -337,7 +337,7 @@ impl Tx<'_> {
                     entry.restore_from.as_deref().unwrap_or(id.as_str()),
                 ))
             });
-        if entry.small && !entry.tab.profile_id.is_incognito() {
+        if entry.small && !entry.tab.profile_id.is_incognito() && !cfg!(target_os = "windows") {
             let profile =
                 Some(entry.tab.profile_id.clone()).filter(|p| self.s.profiles.contains_key(p));
             let initial_url = (!entry.tab.url.is_empty()).then(|| entry.tab.url.clone());

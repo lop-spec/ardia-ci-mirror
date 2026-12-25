@@ -153,6 +153,9 @@ pub fn route(
         return LinkRoute::Tab;
     }
     let plain = disposition == "foreground_tab" && keys == Some(0);
+    if cfg!(target_os = "windows") && w.kind == WindowKind::LittleArdia {
+        return LinkRoute::Tab;
+    }
     if w.kind == WindowKind::LittleArdia {
         return if plain && state.settings.little_ardia_opens_new_tab_links {
             LinkRoute::InPlace
@@ -188,6 +191,7 @@ pub fn route(
             }
             match state.settings.new_tab_links_open_in {
                 NewTabLinksOpenIn::Peek => LinkRoute::Peek,
+                NewTabLinksOpenIn::LittleArdia if cfg!(target_os = "windows") => tab_route,
                 NewTabLinksOpenIn::LittleArdia => LinkRoute::LittleArdia,
                 NewTabLinksOpenIn::Tab => tab_route,
             }

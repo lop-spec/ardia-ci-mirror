@@ -517,7 +517,7 @@ impl AppCoordinator {
                         }
                     }
                     if let Some(window) = outcome.window {
-                        if kind == WindowKind::LittleArdia {
+                        if kind == WindowKind::LittleArdia && !cfg!(target_os = "windows") {
                             crate::little_handoff::link_opened(&window, origin.return_to);
                         }
                         self.focus_link_window(window, origin.activation, true);
