@@ -319,6 +319,9 @@ impl BrowserWindowView {
     }
 
     fn open_window_for(&self, profile: ProfileId) -> Option<ardia_state::WindowId> {
+        if cfg!(target_os = "windows") {
+            return None;
+        }
         self.host
             .store()
             .dispatch(Action::OpenWindow {
