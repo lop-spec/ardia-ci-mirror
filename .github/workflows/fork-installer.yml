@@ -1,0 +1,100 @@
+name: Fork Windows installer
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional GitHub release tag to publish the installer under
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    steps:
+      - name: Exclude build folders from Windows Defender
+        shell: powershell
+        continue-on-error: true
+        run: |
+          $paths = @($env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, (Join-Path $env:USERPROFILE ".cargo"), (Join-Path $env:USERPROFILE ".rustup")) | Where-Object { $_ -and [System.IO.Path]::IsPathRooted($_) }
+          $processes = @("cargo.exe","rustc.exe","rustup.exe","link.exe","cl.exe","lld-link.exe","iscc.exe")
+          try { Add-MpPreference -ExclusionPath $paths -ExclusionProcess $processes -ErrorAction Stop } catch { Write-Host "Defender exclusions unavailable" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+      - name: Line endings
+        shell: bash
+        run: git config --global core.autocrlf false
+      - name: Rust toolchain
+        shell: bash
+        run: |
+          bash scripts/ci/rustup.sh toolchain install 1.100.0 --profile minimal
+          rustup override set 1.100.0
+      - name: Build ArdiaApp.dll and update verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/win-bins"
+          cargo build --locked --release -p ardia-app-host --target x86_64-pc-windows-msvc --config 'build.rustc-wrapper=""'
+          cp -f target/x86_64-pc-windows-msvc/release/ardia_app_host.dll "$RUNNER_TEMP/win-bins/"
+          pwsh -NoProfile -File scripts/windows/update-verify.ps1 -Cpu x64 -Out "$RUNNER_TEMP/win-bins"
+      - name: Fetch prebuilt Windows engine
+        shell: pwsh
+        run: scripts/windows/fetch-engine.ps1 -Cpu x64 -Out "$env:RUNNER_TEMP/engine"
+      - name: Prepare uBlock Origin
+        id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+      - name: Precompile uBlock Origin
+        uses: ./.github/actions/ubo-seed
+        with:
+          out_dir: ${{ runner.temp }}/gpui-ubo
+          chrome: ${{ runner.temp }}/engine/chrome.exe
+      - name: Assemble shippable GPUI app
+        shell: pwsh
+        run: |
+          $version = & scripts/windows/project-version.ps1
+          $build = [int]((Select-String -LiteralPath version.env -Pattern '^ARDIA_BUILD=(\d+)$').Matches[0].Groups[1].Value)
+          scripts/windows/assemble-gpui.ps1 -Engine "$env:RUNNER_TEMP/engine" -AppDll "$env:RUNNER_TEMP/win-bins/ardia_app_host.dll" -UboDir "${{ steps.ubo.outputs.ext_dir }}" -UpdateVerify "$env:RUNNER_TEMP/win-bins/ardia-update-verify.exe" -Out "$env:RUNNER_TEMP/ArdiaGPUI" -Shippable -Version $version -Build $build
+      - name: Verify DLL dependencies
+        shell: pwsh
+        run: scripts/windows/dependency-check.ps1 -App "$env:RUNNER_TEMP/ArdiaGPUI"
+      - name: Make the Windows installer
+        shell: pwsh
+        run: |
+          $version = & scripts/windows/project-version.ps1
+          scripts/windows/make-installer.ps1 -Source "$env:RUNNER_TEMP/ArdiaGPUI" -Out "$env:RUNNER_TEMP/installer" -Cpu x64 -Version $version
+      - name: Hash and upload
+        shell: bash
+        run: |
+          ls -lh "$RUNNER_TEMP/installer/Ardia-Setup-x64.exe"
+          sha256sum "$RUNNER_TEMP/installer/Ardia-Setup-x64.exe"
+          echo "SHA256=$(sha256sum "$RUNNER_TEMP/installer/Ardia-Setup-x64.exe" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ardia-setup-x64
+          path: ${{ runner.temp }}/installer/Ardia-Setup-x64.exe
+          retention-days: 30
+      - name: Verify install and uninstall
+        continue-on-error: true
+        shell: pwsh
+        run: scripts/windows/installer-check.ps1 -Setup "$env:RUNNER_TEMP/installer/Ardia-Setup-x64.exe"
+      - name: Publish GitHub release
+        if: inputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release create "$TAG" --title "Ardia Fork $TAG" --notes "Windows x64 installable build from main: full-bleed page frame, Windows caption buttons, extension popup fix, CDP debugger banner suppressed." "$RUNNER_TEMP/installer/Ardia-Setup-x64.exe" || gh release upload "$TAG" "$RUNNER_TEMP/installer/Ardia-Setup-x64.exe" --clobber
