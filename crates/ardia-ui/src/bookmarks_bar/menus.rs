@@ -861,24 +861,50 @@ pub fn render_panels(
                                         });
                                     }
                                 })
-                                .on_mouse_down_out(move |event, _, cx| {
+                                .on_mouse_down_out(move |event, window, cx| {
                                     let recent_bar_press =
-                                        closer.ui.read(cx).bar_press_at.is_some_and(|at| {
-                                            motion_clock::since(at) < Duration::from_millis(250)
-                                        });
+                                        closer.ui.read(cx).bar_press_at.is_some_and(
+                                            |(at, pressed)| {
+                                                pressed == event.position
+                                                    && motion_clock::since(at)
+                                                        < Duration::from_millis(250)
+                                            },
+                                        );
                                     if inside_any_panel(&closer, cx, event.position)
                                         || inside_bar_trigger(&closer.ui.read(cx), event.position)
                                         || recent_bar_press
                                     {
                                         return;
                                     }
-                                    closer.ui.update(cx, |ui, cx| {
-                                        if event.button == MouseButton::Left {
-                                            ui.close_all(true);
-                                        } else {
-                                            ui.close_all(false);
+                                    let closer = closer.clone();
+                                    let position = event.position;
+                                    let button = event.button;
+                                    window.defer(cx, move |_, cx| {
+                                        let recent_bar_press =
+                                            closer.ui.read(cx).bar_press_at.is_some_and(
+                                                |(at, pressed)| {
+                                                    pressed == position
+                                                        && motion_clock::since(at)
+                                                            < Duration::from_millis(250)
+                                                },
+                                            );
+                                        if inside_any_panel(&closer, cx, position)
+                                            || inside_bar_trigger(&closer.ui.read(cx), position)
+                                            || recent_bar_press
+                                        {
+                                            return;
                                         }
-                                        cx.notify();
+                                        closer.ui.update(cx, |ui, cx| {
+                                            if !ui.menu_open() {
+                                                return;
+                                            }
+                                            if button == MouseButton::Left {
+                                                ui.close_all(true);
+                                            } else {
+                                                ui.close_all(false);
+                                            }
+                                            cx.notify();
+                                        });
                                     });
                                 })
                         })

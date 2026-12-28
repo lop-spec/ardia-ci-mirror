@@ -81,7 +81,7 @@ pub struct BarUi {
     pub sprung: bool,
     pub last_closed: Option<(String, Instant)>,
     pub hover_opened: Option<String>,
-    pub bar_press_at: Option<Instant>,
+    pub bar_press_at: Option<(Instant, gpui::Point<gpui::Pixels>)>,
     pub hover_generation: u64,
     pub hovered_row: Option<String>,
     pub aim_from: Option<(usize, gpui::Point<gpui::Pixels>)>,
@@ -1581,9 +1581,9 @@ fn bar_item(
                 cx.notify();
             });
         })
-        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
             press.ui.update(cx, |ui, _| {
-                ui.bar_press_at = Some(motion_clock::now());
+                ui.bar_press_at = Some((motion_clock::now(), event.position));
             });
         })
         .on_mouse_down(MouseButton::Middle, move |event, _, _| {
