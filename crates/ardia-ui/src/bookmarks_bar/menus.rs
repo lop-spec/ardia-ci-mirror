@@ -1,5 +1,6 @@
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::primitives::controls::MenuRow;
 use crate::primitives::cover_probe::CoverProbe;
@@ -49,7 +50,7 @@ fn inside_any_panel(ctx: &BarCtx, cx: &App, at: gpui::Point<gpui::Pixels>) -> bo
 fn inside_open_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool {
     let x = crate::scale::points(at.x);
     let y = crate::scale::points(at.y);
-    let margin = crate::scale::points(gpui::px(4.0));
+    let margin = 4.0;
     ui.panels
         .iter()
         .filter(|panel| panel.level == 0)
@@ -72,27 +73,33 @@ fn inside_bar_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool 
 
 pub(super) fn close_when_pointer_leaves(ctx: &BarCtx, window: &mut Window, cx: &mut App) {
     let closer = ctx.clone();
-    window.defer(cx, move |window, cx| {
-        let position = window.mouse_position();
-        closer.ui.update(cx, |ui, cx| {
-            if !ui.folder_menus_open() || ui.dragging.is_some() || ui.holds_keyboard() {
-                return;
-            }
-            let deepest = panel_level_at(ui, position);
-            if deepest.is_none() && !inside_open_trigger(ui, position) {
-                ui.close_all(false);
-                cx.notify();
-            } else if let Some(level) = deepest {
-                if ui.panels.iter().any(|panel| panel.level > level) {
-                    ui.close_above(level);
-                    cx.notify();
-                }
-            } else if ui.panels.iter().any(|panel| panel.level > 0) {
-                ui.close_above(0);
-                cx.notify();
-            }
-        });
-    });
+    let wait = Duration::from_millis(fit::MENU_LEAVE_MS);
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = cx.update(|window, cx| {
+                closer.ui.update(cx, |ui, cx| {
+                    if !ui.folder_menus_open() || ui.dragging.is_some() || ui.holds_keyboard() {
+                        return;
+                    }
+                    let position = window.mouse_position();
+                    let deepest = panel_level_at(ui, position);
+                    if deepest.is_none() && !inside_open_trigger(ui, position) {
+                        ui.close_all(false);
+                        cx.notify();
+                    } else if let Some(level) = deepest {
+                        if ui.panels.iter().any(|panel| panel.level > level) {
+                            ui.close_above(level);
+                            cx.notify();
+                        }
+                    } else if ui.panels.iter().any(|panel| panel.level > 0) {
+                        ui.close_above(0);
+                        cx.notify();
+                    }
+                });
+            });
+        })
+        .detach();
 }
 
 fn open_child(ctx: &BarCtx, level: usize, id: &BookmarkId, cx: &mut App) {

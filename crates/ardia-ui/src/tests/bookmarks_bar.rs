@@ -335,6 +335,11 @@ fn folders_open_on_click_and_close_when_the_pointer_leaves(cx: &mut TestAppConte
     visual.simulate_mouse_move(personal_at, None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
+    cx.executor().advance_clock(std::time::Duration::from_millis(
+        crate::bookmarks_bar::fit::MENU_LEAVE_MS + 100,
+    ));
+    cx.run_until_parked();
+    browser.redraw(cx);
     assert_eq!(
         open_parent(cx),
         None,
@@ -348,6 +353,10 @@ fn folders_open_on_click_and_close_when_the_pointer_leaves(cx: &mut TestAppConte
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(menu.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
+    cx.executor().advance_clock(std::time::Duration::from_millis(
+        crate::bookmarks_bar::fit::MENU_LEAVE_MS + 100,
+    ));
+    cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(
         open_parent(cx),
@@ -359,6 +368,10 @@ fn folders_open_on_click_and_close_when_the_pointer_leaves(cx: &mut TestAppConte
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(away, None, gpui::Modifiers::none());
     visual.run_until_parked();
+    cx.executor().advance_clock(std::time::Duration::from_millis(
+        crate::bookmarks_bar::fit::MENU_LEAVE_MS + 100,
+    ));
+    cx.run_until_parked();
     browser.redraw(cx);
     assert_eq!(
         open_parent(cx),
@@ -413,6 +426,10 @@ fn subfolders_open_only_on_click_and_mouse_leave_closes_them(cx: &mut TestAppCon
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(child_menu.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
+    cx.executor().advance_clock(std::time::Duration::from_millis(
+        crate::bookmarks_bar::fit::MENU_LEAVE_MS + 100,
+    ));
+    cx.run_until_parked();
     browser.redraw(cx);
     assert!(
         cx.update(|cx| ui.read(cx).panels.iter().any(|panel| panel.level == 1)),
@@ -425,6 +442,10 @@ fn subfolders_open_only_on_click_and_mouse_leave_closes_them(cx: &mut TestAppCon
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(away, None, gpui::Modifiers::none());
     visual.run_until_parked();
+    cx.executor().advance_clock(std::time::Duration::from_millis(
+        crate::bookmarks_bar::fit::MENU_LEAVE_MS + 100,
+    ));
+    cx.run_until_parked();
     browser.redraw(cx);
     assert!(
         cx.update(|cx| ui.read(cx).panels.is_empty()),
