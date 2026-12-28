@@ -4,7 +4,8 @@ param(
   [switch]$WaitReady,
   [int]$TimeoutSeconds = 120,
   [string]$Out = "",
-  [string]$ApprovedHashes = ""
+  [string]$ApprovedHashes = "",
+  [string]$ExtraArgs = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -150,7 +151,9 @@ $exe = Join-Path $appRoot "Ardia.exe"
 
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $exe
-$psi.Arguments = "--no-onboarding"
+$launchArgs = "--no-onboarding"
+if ($ExtraArgs) { $launchArgs += " " + $ExtraArgs }
+$psi.Arguments = $launchArgs
 $psi.WorkingDirectory = $appRoot
 $psi.UseShellExecute = $false
 $psi.EnvironmentVariables["ARDIA_DATA_DIR"] = $dataRoot
@@ -169,7 +172,7 @@ $record = [ordered]@{
   consoleSession = $facts.consoleSession
   explorerSessions = $facts.explorerSessions
   isolatedBy = $facts.isolatedBy
-  args = @("--no-onboarding")
+  args = @($launchArgs)
   background = $true
   debugPort = $null
   startedAt = (Get-Date).ToUniversalTime().ToString("o")

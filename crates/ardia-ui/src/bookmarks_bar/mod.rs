@@ -80,6 +80,8 @@ pub struct BarUi {
     pub panels: Vec<Panel>,
     pub sprung: bool,
     pub last_closed: Option<(String, Instant)>,
+    pub hover_opened: Option<String>,
+    pub bar_press_at: Option<Instant>,
     pub hover_generation: u64,
     pub hovered_row: Option<String>,
     pub aim_from: Option<(usize, gpui::Point<gpui::Pixels>)>,
@@ -151,6 +153,8 @@ impl BarUi {
             panels: Vec::new(),
             sprung: false,
             last_closed: None,
+            hover_opened: None,
+            bar_press_at: None,
             hover_generation: 0,
             hovered_row: None,
             aim_from: None,
@@ -189,6 +193,13 @@ impl BarUi {
             self.appear.remove(&appear_key(&panel));
             self.menu_covers.remove(&appear_key(&panel));
             self.closing.push(panel);
+        }
+        if self.hover_opened.as_ref().is_some_and(|key| {
+            !kept
+                .iter()
+                .any(|panel| panel.level == 0 && &panel.key == key)
+        }) {
+            self.hover_opened = None;
         }
         self.panels = kept;
     }
@@ -247,6 +258,19 @@ impl BarUi {
         self.panels.push(panel);
     }
 
+    pub fn open_hover_panel(&mut self, panel: Panel) {
+        if self
+            .panels
+            .iter()
+            .any(|p| p.level == panel.level && p.key == panel.key)
+        {
+            return;
+        }
+        let key = panel.key.clone();
+        self.open_panel(panel, false);
+        self.hover_opened = Some(key);
+    }
+
     pub fn toggle_panel(&mut self, panel: Panel) {
         let open = self
             .panels
@@ -254,6 +278,10 @@ impl BarUi {
             .find(|p| p.level == 0)
             .map(|p| p.key.clone());
         if open.as_ref() == Some(&panel.key) {
+            if self.hover_opened.as_ref() == Some(&panel.key) {
+                self.hover_opened = None;
+                return;
+            }
             self.close_all(false);
             return;
         }
@@ -275,6 +303,7 @@ impl BarUi {
             self.last_closed = Some((root.key.clone(), motion_clock::now()));
         }
         self.context_menu = None;
+        self.hover_opened = None;
         self.retire(|_| false);
         self.sprung = false;
     }
@@ -1500,6 +1529,7 @@ fn bar_item(
     let key = format!("bar:{}", item.id);
     let tip: SharedString = fit::chip_tip(&item.title, item.url.as_deref()).into();
     let clicker = ctx.clone();
+    let press = ctx.clone();
     let hover = ctx.clone();
     let middle = ctx.clone();
     let menu = ctx.clone();
@@ -1541,17 +1571,19 @@ fn bar_item(
             };
             let parent = hover_id.clone();
             hover.ui.update(cx, |ui, cx| {
-                ui.open_panel(
-                    Panel {
-                        key: panel_key(&parent, 0),
-                        parent,
-                        from: 0,
-                        anchor,
-                        level: 0,
-                    },
-                    false,
-                );
+                ui.open_hover_panel(Panel {
+                    key: panel_key(&parent, 0),
+                    parent,
+                    from: 0,
+                    anchor,
+                    level: 0,
+                });
                 cx.notify();
+            });
+        })
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            press.ui.update(cx, |ui, _| {
+                ui.bar_press_at = Some(motion_clock::now());
             });
         })
         .on_mouse_down(MouseButton::Middle, move |event, _, _| {

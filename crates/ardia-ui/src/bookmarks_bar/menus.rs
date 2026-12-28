@@ -72,6 +72,17 @@ fn inside_any_panel(ctx: &BarCtx, cx: &App, at: gpui::Point<gpui::Pixels>) -> bo
     })
 }
 
+fn inside_bar_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool {
+    let margin = gpui::px(4.0);
+    ui.bounds.iter().any(|(key, b)| {
+        (key.starts_with("bar:") || key == "overflow" || key == "other")
+            && b.origin.x - margin <= at.x
+            && at.x < b.origin.x + b.size.width + margin
+            && b.origin.y - margin <= at.y
+            && at.y < b.origin.y + b.size.height + margin
+    })
+}
+
 const SUBMENU_AIM_TIMEOUT: Duration = Duration::from_millis(300);
 
 fn submenu_aim_remaining(
@@ -644,7 +655,7 @@ pub fn render_panels(
             _ => None,
         };
         let has_links = panel.from == 0 && edits::folder_has_links(tree, panel.parent.as_str());
-        let footer_room = if !has_links {
+        let footer_room = if !has_links || cfg!(target_os = "windows") {
             0.0
         } else {
             fit::FOOTER_ROWS as f32 * fit::MENU_ROW + fit::ROW_INSET * 2.0
@@ -726,7 +737,7 @@ pub fn render_panels(
         let empty = ids
             .is_empty()
             .then(|| crate::primitives::list::empty_line("Empty", &p).h(px(fit::MENU_ROW)));
-        let footer = has_links.then(|| {
+        let footer = (has_links && !cfg!(target_os = "windows")).then(|| {
             let makes = super::groups::makes_group(tree, &panel.parent);
             let mut items = Vec::new();
             for (id, glyph, title, mode) in [
@@ -851,11 +862,22 @@ pub fn render_panels(
                                     }
                                 })
                                 .on_mouse_down_out(move |event, _, cx| {
-                                    if inside_any_panel(&closer, cx, event.position) {
+                                    let recent_bar_press =
+                                        closer.ui.read(cx).bar_press_at.is_some_and(|at| {
+                                            motion_clock::since(at) < Duration::from_millis(250)
+                                        });
+                                    if inside_any_panel(&closer, cx, event.position)
+                                        || inside_bar_trigger(&closer.ui.read(cx), event.position)
+                                        || recent_bar_press
+                                    {
                                         return;
                                     }
                                     closer.ui.update(cx, |ui, cx| {
-                                        ui.close_all(true);
+                                        if event.button == MouseButton::Left {
+                                            ui.close_all(true);
+                                        } else {
+                                            ui.close_all(false);
+                                        }
                                         cx.notify();
                                     });
                                 })

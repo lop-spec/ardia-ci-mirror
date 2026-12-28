@@ -274,6 +274,19 @@ fn folders_open_cascading_menus_with_open_all(cx: &mut TestAppContext) {
     browser.click(cx, "bookmarks-bar-item:Work");
     assert!(browser.bounds(cx, "bookmark-folder-menu:0").is_some());
     assert!(browser.bounds(cx, "bookmark-folder-row:Inside").is_some());
+    if cfg!(target_os = "windows") {
+        assert!(
+            browser
+                .bounds(cx, "bookmark-folder-action:Open All in New Tabs")
+                .is_none()
+        );
+        assert!(
+            browser
+                .bounds(cx, "bookmark-folder-action:Add to Sidebar as Group")
+                .is_none()
+        );
+        return;
+    }
     assert!(
         browser
             .bounds(cx, "bookmark-folder-action:Open All in New Tabs")
@@ -289,6 +302,77 @@ fn folders_open_cascading_menus_with_open_all(cx: &mut TestAppContext) {
             .is_empty()
     });
     assert!(closed, "the menu starts closing");
+}
+
+#[gpui::test]
+fn clicking_a_hover_previewed_folder_confirms_it_instead_of_closing(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let work = seed(&browser);
+    let personal =
+        edits::add_folder_to_bar(browser.host.store(), &profile(&browser), "Personal").unwrap();
+    show_bar(&browser, cx);
+    let open_parent = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            crate::bookmarks_bar::ui_for(&browser.window, cx)
+                .read(cx)
+                .panels
+                .first()
+                .map(|p| p.parent.clone())
+        })
+    };
+    browser.click(cx, "bookmarks-bar-item:Work");
+    assert_eq!(open_parent(cx), Some(work));
+
+    let at = browser.drawn(cx, "bookmarks-bar-item:Personal").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(open_parent(cx), Some(personal.clone()));
+
+    browser.click(cx, "bookmarks-bar-item:Personal");
+    assert_eq!(open_parent(cx), Some(personal.clone()));
+
+    browser.click(cx, "bookmarks-bar-item:Personal");
+    assert_eq!(open_parent(cx), None);
+
+    browser.click(cx, "bookmarks-bar-item:Personal");
+    assert_eq!(open_parent(cx), Some(personal));
+}
+
+#[gpui::test]
+fn a_bar_press_keeps_a_hover_previewed_folder_open_with_stale_bounds(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed(&browser);
+    let personal =
+        edits::add_folder_to_bar(browser.host.store(), &profile(&browser), "Personal").unwrap();
+    show_bar(&browser, cx);
+    let at = browser.drawn(cx, "bookmarks-bar-item:Personal").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    cx.update(|cx| {
+        let ui = crate::bookmarks_bar::ui_for(&browser.window, cx);
+        ui.update(cx, |ui, _| {
+            assert_eq!(
+                ui.panels.first().map(|p| p.parent.clone()),
+                Some(personal.clone())
+            );
+            ui.bounds.retain(|key, _| !key.starts_with("bar:"));
+        });
+    });
+    browser.click(cx, "bookmarks-bar-item:Personal");
+    assert_eq!(
+        cx.update(|cx| {
+            crate::bookmarks_bar::ui_for(&browser.window, cx)
+                .read(cx)
+                .panels
+                .first()
+                .map(|p| p.parent.clone())
+        }),
+        Some(personal)
+    );
 }
 
 #[gpui::test]
