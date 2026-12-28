@@ -46,6 +46,19 @@ fn inside_any_panel(ctx: &BarCtx, cx: &App, at: gpui::Point<gpui::Pixels>) -> bo
     panel_level_at(&ctx.ui.read(cx), at).is_some()
 }
 
+fn inside_open_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool {
+    let x = crate::scale::points(at.x);
+    let y = crate::scale::points(at.y);
+    let margin = crate::scale::points(gpui::px(4.0));
+    ui.panels
+        .iter()
+        .filter(|panel| panel.level == 0)
+        .any(|panel| {
+            let b = panel.anchor;
+            b.x - margin <= x && x < b.x + b.w + margin && b.y - margin <= y && y < b.y + b.h + margin
+        })
+}
+
 fn inside_bar_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool {
     let margin = gpui::px(4.0);
     ui.bounds.iter().any(|(key, b)| {
@@ -66,7 +79,7 @@ pub(super) fn close_when_pointer_leaves(ctx: &BarCtx, window: &mut Window, cx: &
                 return;
             }
             let deepest = panel_level_at(ui, position);
-            if deepest.is_none() && !inside_bar_trigger(ui, position) {
+            if deepest.is_none() && !inside_open_trigger(ui, position) {
                 ui.close_all(false);
                 cx.notify();
             } else if let Some(level) = deepest {

@@ -337,8 +337,8 @@ fn folders_open_on_click_and_close_when_the_pointer_leaves(cx: &mut TestAppConte
     browser.redraw(cx);
     assert_eq!(
         open_parent(cx),
-        Some(work),
-        "hovering another folder does not switch the menu"
+        None,
+        "moving onto another folder leaves the open folder"
     );
 
     browser.click(cx, "bookmarks-bar-item:Personal");
