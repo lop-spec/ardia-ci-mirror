@@ -1,5 +1,6 @@
 #define Shell "gpui"
 #define ShellMarker "ArdiaApp.dll"
+#define LaunchArgs "--text-contrast=0.5 --text-gamma=0.0"
 #define LoginItemName "Ardia"
 #define RetiredLoginItemName "Ardia WebUI"
 #ifndef CompressionLevel
@@ -73,7 +74,7 @@ Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\Application"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\Application"; ValueType: string; ValueName: "ApplicationCompany"; ValueData: "Ardia"
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\Application"; ValueType: string; ValueName: "AppUserModelId"; ValueData: "Ardia.Browser"
 Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ardia.exe,0"
-Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"" --single-argument %1"
+Root: HKCU; Subkey: "Software\Classes\ArdiaHTM\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"" {#LaunchArgs} --single-argument %1"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia"; ValueType: string; ValueName: ""; ValueData: "Ardia"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "Ardia"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\Ardia.exe,0"
@@ -89,7 +90,7 @@ Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\Start
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "ArdiaHTM"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "ArdiaHTM"
 Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\Ardia.exe,0"
-Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"""
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\Ardia\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\Ardia.exe"" {#LaunchArgs}"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "Ardia"; ValueData: "Software\Clients\StartMenuInternet\Ardia\Capabilities"; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.htm\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKCU; Subkey: "Software\Classes\.html\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
@@ -100,12 +101,12 @@ Root: HKCU; Subkey: "Software\Classes\.xht\OpenWithProgids"; ValueType: string; 
 Root: HKCU; Subkey: "Software\Classes\.xhtml\OpenWithProgids"; ValueType: string; ValueName: "ArdiaHTM"; ValueData: ""; Flags: uninsdeletevalue
 
 [Icons]
-Name: "{autoprograms}\Ardia"; Filename: "{app}\Ardia.exe"; IconFilename: "{app}\Ardia.ico"; AppUserModelID: "Ardia.Browser"
-Name: "{autodesktop}\Ardia"; Filename: "{app}\Ardia.exe"; IconFilename: "{app}\Ardia.ico"; AppUserModelID: "Ardia.Browser"; Tasks: desktopicon
+Name: "{autoprograms}\Ardia"; Filename: "{app}\Ardia.exe"; Parameters: "{#LaunchArgs}"; IconFilename: "{app}\Ardia.ico"; AppUserModelID: "Ardia.Browser"
+Name: "{autodesktop}\Ardia"; Filename: "{app}\Ardia.exe"; Parameters: "{#LaunchArgs}"; IconFilename: "{app}\Ardia.ico"; AppUserModelID: "Ardia.Browser"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Ardia.exe"; Description: "Open Ardia"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\Ardia.exe"; Flags: nowait skipifnotsilent; Check: RelaunchAsked
+Filename: "{app}\Ardia.exe"; Parameters: "{#LaunchArgs}"; Description: "Open Ardia"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Ardia.exe"; Parameters: "{#LaunchArgs}"; Flags: nowait skipifnotsilent; Check: RelaunchAsked
 
 [Code]
 function CreateFile(Name: String; Access, Share, Security, Disposition, Flags, Template: Cardinal): Cardinal;
@@ -347,7 +348,7 @@ begin
   Next := Copy(Rest, 1, 1);
   if (Next <> '') and (Next <> ' ') and (Next <> #9) then Exit;
   Rest := Trim(Rest);
-  Result := (Rest = '') or (CompareText(Rest, '--ardia-shell=webui') = 0) or (CompareText(Rest, '--ardia-shell=rnw') = 0);
+  Result := (Rest = '') or (CompareText(Rest, '--ardia-shell=webui') = 0) or (CompareText(Rest, '--ardia-shell=rnw') = 0) or (CompareText(Rest, '--text-contrast=0.5 --text-gamma=0.0') = 0);
 end;
 
 function LoginItemLaunchesThisArdia(Name: String): Boolean;
@@ -361,7 +362,7 @@ function WriteLoginItem(Name: String): Boolean;
 var
   Command, Wanted: String;
 begin
-  Wanted := '"' + ExpandConstant('{app}\Ardia.exe') + '"';
+  Wanted := '"' + ExpandConstant('{app}\Ardia.exe') + '" --text-contrast=0.5 --text-gamma=0.0';
   Result := RegQueryStringValue(HKCU, LoginItemsKey, Name, Command) and (Command = Wanted);
   if Result then Exit;
   Result := RegWriteStringValue(HKCU, LoginItemsKey, Name, Wanted);

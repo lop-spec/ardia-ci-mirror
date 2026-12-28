@@ -305,7 +305,7 @@ fn folders_open_cascading_menus_with_open_all(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn clicking_a_hover_previewed_folder_confirms_it_instead_of_closing(cx: &mut TestAppContext) {
+fn folders_open_on_click_and_close_when_the_pointer_leaves(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let work = seed(&browser);
     let personal =
@@ -320,58 +320,115 @@ fn clicking_a_hover_previewed_folder_confirms_it_instead_of_closing(cx: &mut Tes
                 .map(|p| p.parent.clone())
         })
     };
-    browser.click(cx, "bookmarks-bar-item:Work");
-    assert_eq!(open_parent(cx), Some(work));
-
-    let at = browser.drawn(cx, "bookmarks-bar-item:Personal").center();
+    let work_at = browser.drawn(cx, "bookmarks-bar-item:Work").center();
     let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    visual.simulate_mouse_move(work_at, None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    assert_eq!(open_parent(cx), Some(personal.clone()));
+    assert_eq!(open_parent(cx), None, "hovering a folder does not open it");
+
+    browser.click(cx, "bookmarks-bar-item:Work");
+    assert_eq!(open_parent(cx), Some(work.clone()));
+
+    let personal_at = browser.drawn(cx, "bookmarks-bar-item:Personal").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(personal_at, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        open_parent(cx),
+        Some(work),
+        "hovering another folder does not switch the menu"
+    );
 
     browser.click(cx, "bookmarks-bar-item:Personal");
     assert_eq!(open_parent(cx), Some(personal.clone()));
 
-    browser.click(cx, "bookmarks-bar-item:Personal");
-    assert_eq!(open_parent(cx), None);
+    let menu = browser.drawn(cx, "bookmark-folder-menu:0");
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(menu.center(), None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        open_parent(cx),
+        Some(personal.clone()),
+        "moving into the menu keeps it open"
+    );
+
+    let away = gpui::point(menu.left() - gpui::px(20.), menu.bottom() + gpui::px(20.));
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(away, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(
+        open_parent(cx),
+        None,
+        "moving the pointer away closes the menu"
+    );
 
     browser.click(cx, "bookmarks-bar-item:Personal");
-    assert_eq!(open_parent(cx), Some(personal));
+    assert_eq!(open_parent(cx), Some(personal.clone()));
+    browser.click(cx, "bookmarks-bar-item:Personal");
+    assert_eq!(open_parent(cx), None, "clicking the open folder closes it");
 }
 
 #[gpui::test]
-fn a_bar_press_keeps_a_hover_previewed_folder_open_with_stale_bounds(cx: &mut TestAppContext) {
+fn subfolders_open_only_on_click_and_mouse_leave_closes_them(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
-    seed(&browser);
-    let personal =
-        edits::add_folder_to_bar(browser.host.store(), &profile(&browser), "Personal").unwrap();
+    let work = seed(&browser);
+    let deeper = edits::add_folder(
+        browser.host.store(),
+        &profile(&browser),
+        &work,
+        None,
+        "Deeper",
+    )
+    .unwrap();
+    edits::add_url(
+        browser.host.store(),
+        &profile(&browser),
+        &deeper,
+        None,
+        "Inner",
+        "https://inner.example/",
+    )
+    .unwrap();
     show_bar(&browser, cx);
-    let at = browser.drawn(cx, "bookmarks-bar-item:Personal").center();
+    browser.click(cx, "bookmarks-bar-item:Work");
+    let deeper_at = browser.drawn(cx, "bookmark-folder-row:Deeper").center();
     let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(at, None, gpui::Modifiers::none());
+    visual.simulate_mouse_move(deeper_at, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
+    assert!(
+        cx.update(|cx| ui.read(cx).panels.iter().all(|panel| panel.level == 0)),
+        "hovering a subfolder row does not open it"
+    );
+
+    browser.click(cx, "bookmark-folder-row:Deeper");
+    assert!(browser.bounds(cx, "bookmark-folder-menu:1").is_some());
+    assert!(browser.bounds(cx, "bookmark-folder-row:Inner").is_some());
+    let parent_menu = browser.drawn(cx, "bookmark-folder-menu:0");
+    let child_menu = browser.drawn(cx, "bookmark-folder-menu:1");
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(child_menu.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
     browser.redraw(cx);
-    cx.update(|cx| {
-        let ui = crate::bookmarks_bar::ui_for(&browser.window, cx);
-        ui.update(cx, |ui, _| {
-            assert_eq!(
-                ui.panels.first().map(|p| p.parent.clone()),
-                Some(personal.clone())
-            );
-            ui.bounds.retain(|key, _| !key.starts_with("bar:"));
-        });
-    });
-    browser.click(cx, "bookmarks-bar-item:Personal");
-    assert_eq!(
-        cx.update(|cx| {
-            crate::bookmarks_bar::ui_for(&browser.window, cx)
-                .read(cx)
-                .panels
-                .first()
-                .map(|p| p.parent.clone())
-        }),
-        Some(personal)
+    assert!(
+        cx.update(|cx| ui.read(cx).panels.iter().any(|panel| panel.level == 1)),
+        "moving into the submenu keeps it open"
+    );
+    let away = gpui::point(
+        parent_menu.left() - gpui::px(20.),
+        parent_menu.bottom().max(child_menu.bottom()) + gpui::px(20.),
+    );
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(away, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.redraw(cx);
+    assert!(
+        cx.update(|cx| ui.read(cx).panels.is_empty()),
+        "moving the pointer away closes the whole menu"
     );
 }
 
@@ -1674,70 +1731,6 @@ fn links_dropped_on_the_bar_become_bookmarks_at_the_spot(cx: &mut TestAppContext
     assert_eq!(
         bar_titles(&browser),
         ["Alpha", "Dropped Page", "Beta", "Work"]
-    );
-}
-
-#[gpui::test]
-fn a_pending_hover_never_reopens_a_submenu_after_the_menu_closes(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let work = seed(&browser);
-    edits::add_folder(
-        browser.host.store(),
-        &profile(&browser),
-        &work,
-        None,
-        "Deeper",
-    )
-    .unwrap();
-    show_bar(&browser, cx);
-    browser.click(cx, "bookmarks-bar-item:Work");
-    let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(deeper.center(), None, gpui::Modifiers::none());
-    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
-    cx.update(|cx| ui.update(cx, |ui, _| ui.close_all(true)));
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::bookmarks_bar::fit::HOVER_OPEN_MS * 2,
-        ));
-    cx.run_until_parked();
-    assert!(
-        cx.update(|cx| ui.read(cx).panels.is_empty()),
-        "the hover that started before the close opens nothing"
-    );
-}
-
-#[gpui::test]
-fn moving_down_onto_a_subfolder_row_still_opens_it(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let work = seed(&browser);
-    edits::add_folder(
-        browser.host.store(),
-        &profile(&browser),
-        &work,
-        None,
-        "Deeper",
-    )
-    .unwrap();
-    show_bar(&browser, cx);
-    browser.click(cx, "bookmarks-bar-item:Work");
-    let inside = browser.drawn(cx, "bookmark-folder-row:Inside");
-    let deeper = browser.drawn(cx, "bookmark-folder-row:Deeper");
-    assert!(deeper.top() > inside.top());
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(inside.center(), None, gpui::Modifiers::none());
-    visual.run_until_parked();
-    visual.simulate_mouse_move(deeper.center(), None, gpui::Modifiers::none());
-    visual.run_until_parked();
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(
-            crate::bookmarks_bar::fit::HOVER_OPEN_MS * 2,
-        ));
-    cx.run_until_parked();
-    let ui = cx.update(|cx| crate::bookmarks_bar::ui_for(&browser.window, cx));
-    assert!(
-        cx.update(|cx| ui.read(cx).panels.iter().any(|panel| panel.level == 1)),
-        "the row the pointer moved down to opens its submenu"
     );
 }
 

@@ -33,7 +33,6 @@ pub const DROP_LINE_INSET: f32 = ardia_theme::tokens::space::XS;
 pub const GHOST_OPACITY: f32 = ardia_theme::tokens::opacity::NEAR_OPAQUE;
 pub const MENU_OFFSET_Y: f32 = 4.0;
 pub const CASCADE_OVERLAP: f32 = 4.0;
-pub const HOVER_OPEN_MS: u64 = duration::BASE.as_millis() as u64;
 pub const MENU_MARGIN: f32 = ardia_theme::tokens::space::M;
 pub const MENU_FAVICON: f32 = 16.0;
 pub const MENU_CHEVRON_BOX: f32 = 12.0;

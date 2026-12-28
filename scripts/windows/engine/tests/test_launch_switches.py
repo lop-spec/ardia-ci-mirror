@@ -388,3 +388,9 @@ class LaunchSwitches(unittest.TestCase):
         startup = function(main, 'void AddLaunchSwitches(')
         self.assertIn('command_line->AppendSwitch(switches::kSilentDebuggerExtensionApi);', startup)
         self.assertNotIn('"silent-debugger-extension-api"', main)
+
+    def test_windows_launch_softens_text_rendering(self):
+        main = (WIN / 'main.cc').read_text()
+        startup = function(main, 'void AddLaunchSwitches(')
+        self.assertIn('command_line->AppendSwitchASCII("text-contrast", "0.5");', startup)
+        self.assertIn('command_line->AppendSwitchASCII("text-gamma", "0.0");', startup)

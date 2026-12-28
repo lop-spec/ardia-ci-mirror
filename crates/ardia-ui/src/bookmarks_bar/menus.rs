@@ -1,6 +1,5 @@
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use crate::primitives::controls::MenuRow;
 use crate::primitives::cover_probe::CoverProbe;
@@ -10,7 +9,7 @@ use crate::sidebar::motion_clock;
 use ardia_state::BookmarkId;
 use ardia_state::bookmarks::{BookmarkNode, BookmarkTree};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AsyncApp, IntoElement, MouseButton, ParentElement,
+    AnyElement, AnyWindowHandle, App, IntoElement, MouseButton, ParentElement,
     SharedString, Styled, Window, anchored, deferred, div, point, prelude::*,
 };
 
@@ -31,45 +30,20 @@ fn row_key(level: usize, id: &BookmarkId) -> String {
     format!("row:{level}:{id}")
 }
 
-fn row_level(key: &str) -> Option<usize> {
-    key.strip_prefix("row:")?.split(':').next()?.parse().ok()
-}
-
-fn open_child_bounds(ui: &super::BarUi, level: usize) -> Option<gpui::Bounds<gpui::Pixels>> {
+fn panel_level_at(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> Option<usize> {
     ui.panels
         .iter()
-        .any(|panel| panel.level == level + 1)
-        .then(|| ui.bounds.get(&format!("menu:{}", level + 1)).copied())
-        .flatten()
-}
-
-fn enter_panel_hover(ui: &mut super::BarUi, panel_level: usize) {
-    if panel_level == 0 {
-        return;
-    }
-    if ui.aim_hold.is_some_and(|(level, _, _)| level < panel_level) {
-        ui.aim_hold = None;
-    }
-    if ui.aim_from.is_some_and(|(level, _)| level < panel_level) {
-        ui.aim_from = None;
-    }
-    let hovering_in_or_above = ui
-        .hovered_row
-        .as_deref()
-        .and_then(row_level)
-        .is_some_and(|level| level >= panel_level);
-    if !hovering_in_or_above {
-        ui.hover_generation += 1;
-    }
+        .filter_map(|panel| {
+            ui.bounds
+                .get(&format!("menu:{}", panel.level))
+                .filter(|b| b.contains(&at))
+                .map(|_| panel.level)
+        })
+        .max()
 }
 
 fn inside_any_panel(ctx: &BarCtx, cx: &App, at: gpui::Point<gpui::Pixels>) -> bool {
-    let ui = ctx.ui.read(cx);
-    ui.panels.iter().any(|panel| {
-        ui.bounds
-            .get(&format!("menu:{}", panel.level))
-            .is_some_and(|b| b.contains(&at))
-    })
+    panel_level_at(&ctx.ui.read(cx), at).is_some()
 }
 
 fn inside_bar_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool {
@@ -83,143 +57,32 @@ fn inside_bar_trigger(ui: &super::BarUi, at: gpui::Point<gpui::Pixels>) -> bool 
     })
 }
 
-const SUBMENU_AIM_TIMEOUT: Duration = Duration::from_millis(300);
-
-fn submenu_aim_remaining(
-    aim_hold: Option<(usize, gpui::Point<gpui::Pixels>, std::time::Instant)>,
-    level: usize,
-    child_bounds: Option<gpui::Bounds<gpui::Pixels>>,
-    pointer: gpui::Point<gpui::Pixels>,
-    now: std::time::Instant,
-) -> Option<Duration> {
-    let (Some((held_level, exit, at)), Some(target)) = (aim_hold, child_bounds) else {
-        return None;
-    };
-    let elapsed = now.saturating_duration_since(at);
-    if held_level != level || elapsed >= SUBMENU_AIM_TIMEOUT {
-        return None;
-    }
-    matches!(
-        crate::sidebar::hover_card::card_reach(target, exit, pointer),
-        crate::sidebar::hover_card::CardReach::Aiming
-            | crate::sidebar::hover_card::CardReach::Covered
-    )
-    .then(|| SUBMENU_AIM_TIMEOUT.saturating_sub(elapsed))
-}
-
-fn plan_hover_delay(
-    ui: &mut super::BarUi,
-    level: usize,
-    id: &BookmarkId,
-    pointer: gpui::Point<gpui::Pixels>,
-    now: std::time::Instant,
-) -> Duration {
-    let same_open_child = ui
-        .panels
-        .iter()
-        .any(|panel| panel.level == level + 1 && panel.parent == *id);
-    let child_bounds = (!same_open_child)
-        .then(|| open_child_bounds(ui, level))
-        .flatten();
-    if same_open_child {
-        ui.aim_from = Some((level, pointer));
-        ui.aim_hold = None;
-    } else if child_bounds.is_some()
-        && ui.aim_hold.is_none_or(|(l, _, _)| l != level)
-        && let Some((from_level, exit)) = ui.aim_from
-        && from_level == level
-    {
-        ui.aim_from = None;
-        ui.aim_hold = Some((level, exit, now));
-    }
-    if let Some(remaining) = submenu_aim_remaining(ui.aim_hold, level, child_bounds, pointer, now) {
-        remaining
-    } else {
-        ui.aim_hold = None;
-        Duration::from_millis(fit::HOVER_OPEN_MS)
-    }
-}
-
-fn should_release_aim_hold(
-    ui: &mut super::BarUi,
-    level: usize,
-    pointer: gpui::Point<gpui::Pixels>,
-    now: std::time::Instant,
-) -> bool {
-    let Some((held_level, _, at)) = ui.aim_hold else {
-        return false;
-    };
-    if held_level == level && now.saturating_duration_since(at) >= SUBMENU_AIM_TIMEOUT {
-        return false;
-    }
-    let child_bounds = open_child_bounds(ui, level);
-    if submenu_aim_remaining(ui.aim_hold, level, child_bounds, pointer, now).is_some() {
-        false
-    } else {
-        ui.aim_hold = None;
-        true
-    }
-}
-
-fn hover_row(
-    ctx: &BarCtx,
-    level: usize,
-    id: &BookmarkId,
-    folder: bool,
-    pointer: gpui::Point<gpui::Pixels>,
-    cx: &mut App,
-) {
-    let now = motion_clock::now();
-    let (generation, delay) = ctx.ui.update(cx, |ui, _| {
-        ui.hover_generation += 1;
-        ui.hovered_row = Some(row_key(level, id));
-        let delay = plan_hover_delay(ui, level, id, pointer, now);
-        (ui.hover_generation, delay)
-    });
-    if ctx.ui.read(cx).dragging.is_some() {
-        return;
-    }
-    let ui = ctx.ui.clone();
-    let id = id.clone();
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        cx.background_executor().timer(delay).await;
-        ui.update(cx, |ui, cx| {
-            if ui.hover_generation != generation
-                || !ui.panels.iter().any(|panel| panel.level == level)
-            {
+pub(super) fn close_when_pointer_leaves(ctx: &BarCtx, window: &mut Window, cx: &mut App) {
+    let closer = ctx.clone();
+    window.defer(cx, move |window, cx| {
+        let position = window.mouse_position();
+        closer.ui.update(cx, |ui, cx| {
+            if !ui.folder_menus_open() || ui.dragging.is_some() || ui.holds_keyboard() {
                 return;
             }
-            ui.aim_hold = None;
-            if folder {
-                if let Some(anchor) = ui.rect(&row_key(level, &id)) {
-                    ui.open_panel(
-                        Panel {
-                            key: panel_key(&id, 0),
-                            parent: id.clone(),
-                            from: 0,
-                            anchor,
-                            level: level + 1,
-                        },
-                        false,
-                    );
-                    ui.aim_from = Some((level, pointer));
+            let deepest = panel_level_at(ui, position);
+            if deepest.is_none() && !inside_bar_trigger(ui, position) {
+                ui.close_all(false);
+                cx.notify();
+            } else if let Some(level) = deepest {
+                if ui.panels.iter().any(|panel| panel.level > level) {
+                    ui.close_above(level);
+                    cx.notify();
                 }
-            } else {
-                ui.close_above(level);
+            } else if ui.panels.iter().any(|panel| panel.level > 0) {
+                ui.close_above(0);
+                cx.notify();
             }
-            cx.notify();
         });
-    })
-    .detach();
+    });
 }
 
-fn open_child(
-    ctx: &BarCtx,
-    level: usize,
-    id: &BookmarkId,
-    pointer: gpui::Point<gpui::Pixels>,
-    cx: &mut App,
-) {
+fn open_child(ctx: &BarCtx, level: usize, id: &BookmarkId, cx: &mut App) {
     ctx.ui.update(cx, |ui, cx| {
         if let Some(anchor) = ui.rect(&row_key(level, id)) {
             ui.open_panel(
@@ -232,7 +95,6 @@ fn open_child(
                 },
                 false,
             );
-            ui.aim_from = Some((level, pointer));
             cx.notify();
         }
     });
@@ -331,11 +193,10 @@ fn menu_row(
         width: fit::MENU_WIDTH - fit::ROW_INSET * 2.0,
         p,
     };
-    let hover = ctx.clone();
     let click = ctx.clone();
     let middle = ctx.clone();
     let menu = ctx.clone();
-    let (hover_id, click_id, menu_id) = (id.clone(), id.clone(), id.clone());
+    let (click_id, menu_id) = (id.clone(), id.clone());
     let (click_url, middle_url) = (url.clone(), url.clone());
     let selector = format!("bookmark-folder-row:{title}");
     let tip = url;
@@ -347,51 +208,9 @@ fn menu_row(
         .when(motion.hidden, |this| this.opacity(0.))
         .gap(px(fit::ICON_GAP))
         .debug_selector(move || selector)
-        .on_hover({
-            let hover = hover.clone();
-            let hover_id = hover_id.clone();
-            move |hovered, window, cx| {
-                if *hovered {
-                    hover_row(
-                        &hover,
-                        level,
-                        &hover_id,
-                        folder,
-                        window.mouse_position(),
-                        cx,
-                    );
-                } else {
-                    let left = row_key(level, &hover_id);
-                    hover.ui.update(cx, |ui, _| {
-                        if ui.hovered_row.as_deref() == Some(left.as_str()) {
-                            ui.hovered_row = None;
-                            ui.hover_generation += 1;
-                        }
-                    });
-                }
-            }
-        })
-        .on_mouse_move(move |event, _, cx| {
-            let row_k = row_key(level, &hover_id);
-            let now = motion_clock::now();
-            let release = hover.ui.update(cx, |ui, _| {
-                if open {
-                    ui.aim_from = Some((level, event.position));
-                    ui.aim_hold = None;
-                    return false;
-                }
-                if ui.hovered_row.as_deref() != Some(row_k.as_str()) {
-                    return false;
-                }
-                should_release_aim_hold(ui, level, event.position, now)
-            });
-            if release {
-                hover_row(&hover, level, &hover_id, folder, event.position, cx);
-            }
-        })
-        .on_click(move |event, window, cx| {
+        .on_click(move |event, _, cx| {
             if folder {
-                open_child(&click, level, &click_id, window.mouse_position(), cx);
+                open_child(&click, level, &click_id, cx);
                 return;
             }
             let Some(url) = click_url.as_deref() else {
@@ -852,27 +671,15 @@ pub fn render_panels(
                         .scale(menu_scale(progress))
                         .when(!*fading, |this| {
                             let panel_hover = ctx.clone();
-                            let panel_level = panel.level;
                             this.child(measure(&ctx.ui, menu_key))
-                                .on_hover(move |hovered, _, cx| {
-                                    if *hovered {
-                                        panel_hover.ui.update(cx, |ui, _| {
-                                            enter_panel_hover(ui, panel_level);
-                                        });
+                                .on_hover(move |hovered, window, cx| {
+                                    if !*hovered {
+                                        close_when_pointer_leaves(&panel_hover, window, cx);
                                     }
                                 })
                                 .on_mouse_down_out(move |event, window, cx| {
-                                    let recent_bar_press =
-                                        closer.ui.read(cx).bar_press_at.is_some_and(
-                                            |(at, pressed)| {
-                                                pressed == event.position
-                                                    && motion_clock::since(at)
-                                                        < Duration::from_millis(250)
-                                            },
-                                        );
                                     if inside_any_panel(&closer, cx, event.position)
                                         || inside_bar_trigger(&closer.ui.read(cx), event.position)
-                                        || recent_bar_press
                                     {
                                         return;
                                     }
@@ -880,17 +687,8 @@ pub fn render_panels(
                                     let position = event.position;
                                     let button = event.button;
                                     window.defer(cx, move |_, cx| {
-                                        let recent_bar_press =
-                                            closer.ui.read(cx).bar_press_at.is_some_and(
-                                                |(at, pressed)| {
-                                                    pressed == position
-                                                        && motion_clock::since(at)
-                                                            < Duration::from_millis(250)
-                                                },
-                                            );
                                         if inside_any_panel(&closer, cx, position)
                                             || inside_bar_trigger(&closer.ui.read(cx), position)
-                                            || recent_bar_press
                                         {
                                             return;
                                         }
@@ -993,178 +791,4 @@ pub fn render_panels(
         window.request_animation_frame();
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn bookmark_folder_submenu_aim_corridor_bounds_remaining_hold_and_releases() {
-        let now = std::time::Instant::now();
-        let child = gpui::Bounds {
-            origin: point(px(220.0), px(40.0)),
-            size: gpui::size(px(220.0), px(180.0)),
-        };
-        let exit = point(px(160.0), px(64.0));
-        let hold = Some((0, exit, now));
-        assert_eq!(
-            submenu_aim_remaining(
-                hold,
-                0,
-                Some(child),
-                point(px(185.0), px(92.0)),
-                now + Duration::from_millis(160),
-            ),
-            Some(Duration::from_millis(140)),
-        );
-        assert_eq!(
-            submenu_aim_remaining(
-                hold,
-                0,
-                Some(child),
-                point(px(160.0), px(120.0)),
-                now + Duration::from_millis(160),
-            ),
-            None,
-        );
-        assert_eq!(
-            submenu_aim_remaining(
-                hold,
-                0,
-                Some(child),
-                point(px(185.0), px(92.0)),
-                now + SUBMENU_AIM_TIMEOUT,
-            ),
-            None,
-        );
-    }
-
-    #[test]
-    fn open_child_bounds_ignores_stale_bounds_for_closed_submenu() {
-        let mut ui = super::super::BarUi::new();
-        let stale = gpui::Bounds {
-            origin: point(px(220.0), px(40.0)),
-            size: gpui::size(px(220.0), px(180.0)),
-        };
-        ui.bounds.insert("menu:1".to_owned(), stale);
-        assert_eq!(open_child_bounds(&ui, 0), None);
-        ui.panels.push(Panel {
-            key: "folder:0".to_owned(),
-            parent: BookmarkId::from("folder"),
-            from: 0,
-            anchor: fit::Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 100.0,
-                h: 28.0,
-            },
-            level: 1,
-        });
-        assert_eq!(open_child_bounds(&ui, 0), Some(stale));
-    }
-
-    #[test]
-    fn entering_child_panel_preserves_child_row_hover_and_cancels_parent_hold() {
-        let now = std::time::Instant::now();
-        let mut ui = super::super::BarUi::new();
-        ui.hover_generation = 7;
-        ui.aim_hold = Some((0, point(px(160.0), px(64.0)), now));
-        ui.hovered_row = Some(row_key(1, &BookmarkId::from("nested")));
-        enter_panel_hover(&mut ui, 1);
-        assert_eq!(ui.aim_hold, None);
-        assert_eq!(ui.hover_generation, 7);
-
-        ui.aim_hold = Some((0, point(px(160.0), px(64.0)), now));
-        ui.aim_from = Some((0, point(px(160.0), px(64.0))));
-        ui.hovered_row = Some(row_key(0, &BookmarkId::from("parent-row")));
-        enter_panel_hover(&mut ui, 1);
-        assert_eq!(ui.aim_hold, None);
-        assert_eq!(ui.aim_from, None);
-        assert_eq!(ui.hover_generation, 8);
-    }
-
-    #[test]
-    fn expired_or_released_aim_hold_does_not_rearm_without_reentering_open_folder() {
-        let now = std::time::Instant::now();
-        let mut ui = super::super::BarUi::new();
-        let open_folder = BookmarkId::from("open-folder");
-        let row_b = BookmarkId::from("row-b");
-        let row_c = BookmarkId::from("row-c");
-        let row_d = BookmarkId::from("row-d");
-        ui.panels.push(Panel {
-            key: "open-folder:0".to_owned(),
-            parent: open_folder.clone(),
-            from: 0,
-            anchor: fit::Rect {
-                x: 0.0,
-                y: 0.0,
-                w: 100.0,
-                h: 28.0,
-            },
-            level: 1,
-        });
-        ui.bounds.insert(
-            "menu:1".to_owned(),
-            gpui::Bounds {
-                origin: point(px(220.0), px(40.0)),
-                size: gpui::size(px(220.0), px(180.0)),
-            },
-        );
-        let exit = point(px(160.0), px(64.0));
-        let in_corridor = point(px(185.0), px(92.0));
-        assert_eq!(
-            plan_hover_delay(&mut ui, 0, &open_folder, exit, now),
-            Duration::from_millis(fit::HOVER_OPEN_MS),
-        );
-        assert_eq!(
-            plan_hover_delay(&mut ui, 0, &row_b, in_corridor, now),
-            SUBMENU_AIM_TIMEOUT,
-        );
-        assert_eq!(ui.aim_from, None);
-        assert!(
-            !should_release_aim_hold(&mut ui, 0, in_corridor, now + SUBMENU_AIM_TIMEOUT),
-            "expired hold must not cancel the already-due callback on mouse move"
-        );
-        assert_eq!(
-            plan_hover_delay(
-                &mut ui,
-                0,
-                &row_c,
-                in_corridor,
-                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(10),
-            ),
-            Duration::from_millis(fit::HOVER_OPEN_MS),
-        );
-        assert_eq!(
-            plan_hover_delay(
-                &mut ui,
-                0,
-                &row_d,
-                in_corridor,
-                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(50),
-            ),
-            Duration::from_millis(fit::HOVER_OPEN_MS),
-        );
-        assert_eq!(
-            plan_hover_delay(
-                &mut ui,
-                0,
-                &open_folder,
-                exit,
-                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(80),
-            ),
-            Duration::from_millis(fit::HOVER_OPEN_MS),
-        );
-        assert_eq!(
-            plan_hover_delay(
-                &mut ui,
-                0,
-                &row_b,
-                in_corridor,
-                now + SUBMENU_AIM_TIMEOUT + Duration::from_millis(90),
-            ),
-            SUBMENU_AIM_TIMEOUT,
-        );
-    }
 }

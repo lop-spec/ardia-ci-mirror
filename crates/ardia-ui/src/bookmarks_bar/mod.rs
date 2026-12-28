@@ -80,12 +80,6 @@ pub struct BarUi {
     pub panels: Vec<Panel>,
     pub sprung: bool,
     pub last_closed: Option<(String, Instant)>,
-    pub hover_opened: Option<String>,
-    pub bar_press_at: Option<(Instant, gpui::Point<gpui::Pixels>)>,
-    pub hover_generation: u64,
-    pub hovered_row: Option<String>,
-    pub aim_from: Option<(usize, gpui::Point<gpui::Pixels>)>,
-    pub aim_hold: Option<(usize, gpui::Point<gpui::Pixels>, Instant)>,
     pub spot: Option<Spot>,
     pub tab_spot_drag: Option<u64>,
     pub dragging: Option<BookmarkId>,
@@ -153,12 +147,6 @@ impl BarUi {
             panels: Vec::new(),
             sprung: false,
             last_closed: None,
-            hover_opened: None,
-            bar_press_at: None,
-            hover_generation: 0,
-            hovered_row: None,
-            aim_from: None,
-            aim_hold: None,
             spot: None,
             tab_spot_drag: None,
             dragging: None,
@@ -183,9 +171,6 @@ impl BarUi {
     }
 
     fn retire(&mut self, keep: impl Fn(&Panel) -> bool) {
-        self.hover_generation += 1;
-        self.aim_from = None;
-        self.aim_hold = None;
         let (kept, gone): (Vec<Panel>, Vec<Panel>) = std::mem::take(&mut self.panels)
             .into_iter()
             .partition(|p| keep(p));
@@ -193,13 +178,6 @@ impl BarUi {
             self.appear.remove(&appear_key(&panel));
             self.menu_covers.remove(&appear_key(&panel));
             self.closing.push(panel);
-        }
-        if self.hover_opened.as_ref().is_some_and(|key| {
-            !kept
-                .iter()
-                .any(|panel| panel.level == 0 && &panel.key == key)
-        }) {
-            self.hover_opened = None;
         }
         self.panels = kept;
     }
@@ -233,6 +211,10 @@ impl BarUi {
         self.context_menu.is_some() || !self.panels.is_empty()
     }
 
+    pub fn folder_menus_open(&self) -> bool {
+        self.context_menu.is_none() && !self.panels.is_empty()
+    }
+
     pub fn holds_keyboard(&self) -> bool {
         self.dialog.is_some() || self.prompt.is_some()
     }
@@ -258,19 +240,6 @@ impl BarUi {
         self.panels.push(panel);
     }
 
-    pub fn open_hover_panel(&mut self, panel: Panel) {
-        if self
-            .panels
-            .iter()
-            .any(|p| p.level == panel.level && p.key == panel.key)
-        {
-            return;
-        }
-        let key = panel.key.clone();
-        self.open_panel(panel, false);
-        self.hover_opened = Some(key);
-    }
-
     pub fn toggle_panel(&mut self, panel: Panel) {
         let open = self
             .panels
@@ -278,10 +247,6 @@ impl BarUi {
             .find(|p| p.level == 0)
             .map(|p| p.key.clone());
         if open.as_ref() == Some(&panel.key) {
-            if self.hover_opened.as_ref() == Some(&panel.key) {
-                self.hover_opened = None;
-                return;
-            }
             self.close_all(false);
             return;
         }
@@ -303,7 +268,6 @@ impl BarUi {
             self.last_closed = Some((root.key.clone(), motion_clock::now()));
         }
         self.context_menu = None;
-        self.hover_opened = None;
         self.retire(|_| false);
         self.sprung = false;
     }
@@ -1352,6 +1316,7 @@ impl RenderOnce for BarView {
                 )
         });
         let menu_ctx = ctx.clone();
+        let hover_exit = ctx.clone();
         let menu_handle = self.window_handle;
         let mover = ctx.clone();
         let tab_mover = ctx.clone();
@@ -1385,6 +1350,19 @@ impl RenderOnce for BarView {
             .on_mouse_down(MouseButton::Right, move |event, _, cx| {
                 cx.stop_propagation();
                 open_bar_menu(&menu_ctx, None, event.position, menu_handle, cx);
+            })
+            .on_hover({
+                let hover_exit = hover_exit.clone();
+                move |hovered, window, cx| {
+                    if !*hovered {
+                        menus::close_when_pointer_leaves(&hover_exit, window, cx);
+                    }
+                }
+            })
+            .on_mouse_move(move |_, window, cx| {
+                if hover_exit.ui.read(cx).folder_menus_open() {
+                    menus::close_when_pointer_leaves(&hover_exit, window, cx);
+                }
             })
             .on_drag_move::<BarDrag>(move |event, window, cx| {
                 let at = (
@@ -1529,12 +1507,10 @@ fn bar_item(
     let key = format!("bar:{}", item.id);
     let tip: SharedString = fit::chip_tip(&item.title, item.url.as_deref()).into();
     let clicker = ctx.clone();
-    let press = ctx.clone();
-    let hover = ctx.clone();
     let middle = ctx.clone();
     let menu = ctx.clone();
     let (id, url, folder) = (item.id.clone(), item.url.clone(), item.folder);
-    let (hover_id, middle_url, menu_id) = (item.id.clone(), item.url.clone(), item.id.clone());
+    let (middle_url, menu_id) = (item.url.clone(), item.id.clone());
     let drag = BarDrag {
         ui: ctx.ui.clone(),
         since: motion_clock::now(),
@@ -1558,34 +1534,6 @@ fn bar_item(
         .debug_selector(move || selector)
         .when(hidden, |this| this.opacity(0.))
         .child(measure(&ctx.ui, key))
-        .on_hover(move |hovered, _, cx| {
-            if !*hovered || !folder {
-                return;
-            }
-            let ui = hover.ui.read(cx);
-            if ui.panels.is_empty() || ui.dragging.is_some() {
-                return;
-            }
-            let Some(anchor) = ui.rect(&format!("bar:{hover_id}")) else {
-                return;
-            };
-            let parent = hover_id.clone();
-            hover.ui.update(cx, |ui, cx| {
-                ui.open_hover_panel(Panel {
-                    key: panel_key(&parent, 0),
-                    parent,
-                    from: 0,
-                    anchor,
-                    level: 0,
-                });
-                cx.notify();
-            });
-        })
-        .on_mouse_down(MouseButton::Left, move |event, _, cx| {
-            press.ui.update(cx, |ui, _| {
-                ui.bar_press_at = Some((motion_clock::now(), event.position));
-            });
-        })
         .on_mouse_down(MouseButton::Middle, move |event, _, _| {
             if let Some(url) = middle_url.as_deref() {
                 open_bookmark_url(

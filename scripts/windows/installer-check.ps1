@@ -17,6 +17,7 @@ $fileTypes = @(".htm", ".html", ".shtml", ".svg", ".webp", ".xht", ".xhtml")
 $loginItems = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $loginApprovals = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 $unrelatedLoginItem = "Ardia installer-check unrelated"
+$launchArgs = "--text-contrast=0.5 --text-gamma=0.0"
 
 function Default-Value([string]$key) {
   $item = Get-Item -LiteralPath $key -ErrorAction SilentlyContinue
@@ -204,14 +205,14 @@ try {
   if ($linkId -ne $appUserModelId) { throw "the Start Menu shortcut's AppUserModelID is '$linkId', not $appUserModelId" }
   $installedLauncher = Join-Path $folder "Ardia.exe"
   if (-not $link.TargetPath -or -not (Test-Path -LiteralPath $link.TargetPath -PathType Leaf) -or -not [string]::Equals([System.IO.Path]::GetFullPath($link.TargetPath), [System.IO.Path]::GetFullPath($installedLauncher), [StringComparison]::OrdinalIgnoreCase) -or (Get-FileHash -LiteralPath $link.TargetPath).Hash -ne (Get-FileHash -LiteralPath $installedLauncher).Hash) { throw "the Start Menu shortcut opens '$($link.TargetPath)', not the installed $installedLauncher" }
-  if ($link.Arguments -ne "") { throw "the Start Menu shortcut passes '$($link.Arguments)', expected empty arguments for GPUI" }
+  if ($link.Arguments -ne $launchArgs) { throw "the Start Menu shortcut passes '$($link.Arguments)', expected '$launchArgs' for GPUI text rendering" }
   & (Join-Path $PSScriptRoot "launcher-identity.ps1") -Icon $displayIcon -To $installedLauncher -Check
   if ($LASTEXITCODE -ne 0) { throw "the installed Ardia.exe does not carry Ardia's icon and name" }
-  Write-Host "installer-check: GPUI shortcut has Ardia's icon, AppUserModelID $linkId and no WebUI switch; uninstall icon is $displayIcon"
+  Write-Host "installer-check: GPUI shortcut has Ardia's icon, AppUserModelID $linkId and text switches ($launchArgs); uninstall icon is $displayIcon"
 
   $exe = $installedLauncher
-  $expectedDoc = "`"$exe`" --single-argument %1"
-  $expectedOpen = "`"$exe`""
+  $expectedDoc = "`"$exe`" $launchArgs --single-argument %1"
+  $expectedOpen = "`"$exe`" $launchArgs"
   $command = Default-Value "$progId\shell\open\command"
   if ($command -ne $expectedDoc) { throw "the ProgID's open command is '$command', not '$expectedDoc'" }
   if ((Default-Value "$progId\DefaultIcon") -ne "$exe,0") { throw "the ProgID's icon is '$(Default-Value "$progId\DefaultIcon")'" }

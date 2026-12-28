@@ -340,6 +340,12 @@ void AddLaunchSwitches(base::CommandLine* command_line) {
   // The Windows fork suppresses the extension debugger warning infobar for real
   // profiles; see FORK/README.md (M4).
   command_line->AppendSwitch(switches::kSilentDebuggerExtensionApi);
+  if (!command_line->HasSwitch("text-contrast")) {
+    command_line->AppendSwitchASCII("text-contrast", "0.5");
+  }
+  if (!command_line->HasSwitch("text-gamma")) {
+    command_line->AppendSwitchASCII("text-gamma", "0.0");
+  }
   AddFeatures(command_line, switches::kDisableFeatures,
               "CalculateNativeWinOcclusion,SettingsGlowupJourneys");
   AddDefaultDisabledFeatures(command_line,
